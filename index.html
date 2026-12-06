@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Woodpecker-Trainer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23b8432f'/%3E%3Cpath d='M9 24V10l7 7 7-7v14' fill='none' stroke='white' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
+<!-- iPhone: "Zum Home-Bildschirm" opens it like an app -->
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Woodpecker">
+<meta name="theme-color" content="#b8432f">
+<link rel="stylesheet" href="vendor/chessground.base.css">
+<link rel="stylesheet" href="vendor/chessground.brown.css">
+<link rel="stylesheet" href="vendor/chessground.cburnett.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">W</span> <span class="brand-name">Woodpecker-Trainer</span> <span id="sync-status" class="sync-pill hidden"></span></div>
+  <nav>
+    <button data-view="home" class="nav-btn active">Übersicht</button>
+    <button data-view="history" class="nav-btn">Verlauf</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ============ HOME ============ -->
+  <section id="view-home" class="view active"></section>
+
+  <!-- ============ TRAINING ============ -->
+  <section id="view-train" class="view">
+    <div class="train">
+      <div class="board-col">
+        <div class="board-wrap">
+          <div id="board" class="cg-wrap-host"></div>
+          <div id="pause-cover" class="pause-cover hidden">
+            <div>
+              <div class="pause-title">Pausiert</div>
+              <button class="btn primary" id="btn-resume">Weiter (P)</button>
+            </div>
+          </div>
+        </div>
+        <div id="solution-nav" class="solution-nav hidden">
+          <button class="btn icon" id="nav-start" title="Anfang (Pos1)">⏮</button>
+          <button class="btn icon" id="nav-prev" title="Zurück (←)">◀</button>
+          <div id="nav-moves" class="nav-moves"></div>
+          <button class="btn icon" id="nav-next" title="Vor (→)">▶</button>
+          <button class="btn icon" id="nav-end" title="Ende (Ende)">⏭</button>
+        </div>
+        <div id="explore" class="explore hidden">
+          <span class="muted">Eigene Züge:</span>
+          <div id="explore-moves" class="nav-moves"></div>
+          <button class="btn" id="explore-back" title="Zurück zur Lösung">Zur Lösung</button>
+        </div>
+      </div>
+
+      <aside class="panel">
+        <div class="session-bar" id="session-bar">
+          <div>
+            <div class="label">Session</div>
+            <div class="clock" id="session-clock">0:00</div>
+          </div>
+          <div>
+            <div class="label">Aufgabe</div>
+            <div class="clock small" id="puzzle-clock">0:00</div>
+          </div>
+          <div class="session-actions">
+            <button class="btn" id="btn-pause" title="Pause (P)">Pause</button>
+            <button class="btn" id="btn-end">Beenden</button>
+          </div>
+        </div>
+        <div class="practice-bar hidden" id="practice-bar">
+          <span>Übungsmodus – wird nicht gewertet</span>
+          <button class="btn" id="btn-practice-close">Schließen</button>
+        </div>
+
+        <div class="puzzle-head">
+          <div class="pnum"><span id="p-num">#1</span> <span id="p-level" class="tag">Leicht</span></div>
+          <div class="pgame" id="p-game"></div>
+          <div class="turn" id="p-turn"><span class="dot"></span><span>Weiß am Zug</span></div>
+        </div>
+
+        <div class="status" id="status">Finde den besten Zug.</div>
+
+        <div id="result" class="result hidden">
+          <div class="result-head">
+            <div id="result-title" class="result-title"></div>
+            <div class="points"><span id="result-points">0</span><span class="muted"> / <span id="result-max">1</span> Punkte</span></div>
+          </div>
+          <div class="ticks-help muted" id="ticks-help"></div>
+          <div class="solution-text" id="solution-text"></div>
+          <div class="note hidden" id="puzzle-note"></div>
+          <label class="override"><input type="checkbox" id="override"> Meine Lösung war eine andere, aber auch korrekt (volle Punkte)</label>
+        </div>
+
+        <div class="actions">
+          <button class="btn" id="btn-giveup">Aufgeben</button>
+          <button class="btn primary hidden" id="btn-next">Nächste Aufgabe <kbd>Enter</kbd></button>
+        </div>
+
+        <div class="session-stats" id="session-stats"></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============ HISTORY ============ -->
+  <section id="view-history" class="view"></section>
+</main>
+
+<dialog id="dialog"><div id="dialog-body"></div></dialog>
+<div id="toast" class="toast hidden"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
