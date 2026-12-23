@@ -1,6 +1,7 @@
 import { Chess } from './vendor/chess.js';
 import { Chessground } from './vendor/chessground.min.js';
 import { GH_MODE, GhError, ghConfig, ghSetup, ghForget, ghPuzzles, ghPull, ghSave, ghBackup, ghStatus } from './github.js';
+import { ENGINE_VERSION, engineStart, engineStop, engineIdle, engineGo, engineCheck } from './engine.js';
 
 /* =====================================================================
    Constants & helpers
@@ -273,6 +274,7 @@ function methodComplete() {
    Navigation
    ===================================================================== */
 function show(view) {
+  if (view !== 'train') engineOff();
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
   $$('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'home') renderHome();
@@ -503,7 +505,31 @@ function settingsCard() {
           ${[[0, 'sofort'], [250, 'schnell'], [450, 'normal'], [800, 'langsam']].map(([v, l]) => `<option value="${v}" ${+s.opponentDelay === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select></label>
     </div>
+    <div class="row" style="margin-top:12px">
+      <span class="muted" style="font-size:13px">Engine: Stockfish ${ENGINE_VERSION} (Lite)</span>
+      <button class="btn" id="engine-check">Auf neue Engine prüfen</button>
+    </div>
+    <div class="status hidden" id="engine-news" style="margin-top:8px;font-size:13px"></div>
   </div>`;
+}
+
+async function checkEngine(el) {
+  const box = $('#engine-news', el), btn = $('#engine-check', el);
+  const say = (html, kind = '') => { box.innerHTML = html; box.className = `status ${kind}`; };
+  btn.disabled = true;
+  say('Prüfe …');
+  try {
+    const r = await engineCheck();
+    let html = r.update
+      ? `Neue Browser-Version: <b>Stockfish ${esc(r.browser)}</b> (eingebaut: ${ENGINE_VERSION}). <a href="${esc(r.url)}" target="_blank" rel="noopener">Ansehen</a>`
+      : `Du hast die neueste Browser-Version (${ENGINE_VERSION}).`;
+    if (r.stableAhead) html += `<br>Offiziell gibt es schon <b>Stockfish ${esc(r.stable)}</b>, aber noch nicht für den Browser.`;
+    if (r.dev) html += `<br>Neuester Entwickler-Build: ${esc(r.dev.name)} (${fmtDate(r.dev.at)}), nicht für den Browser.`;
+    say(html, r.update || r.stableAhead ? 'warn' : 'good');
+  } catch (e) {
+    say(`Prüfung fehlgeschlagen: ${esc(e.message)}`, 'bad');
+  }
+  btn.disabled = false;
 }
 
 function cycleTable() {
@@ -553,6 +579,7 @@ function bindHome(el) {
   $('#close-session', el)?.addEventListener('click', () => { closeSession(openSession()); renderHome(); });
   $('#end-cycle', el)?.addEventListener('click', () => endCycle(lastCycle()));
   $('#delete-cycle', el)?.addEventListener('click', () => deleteCycle(lastCycle()));
+  $('#engine-check', el)?.addEventListener('click', () => checkEngine(el));
   $('#opt-side', el)?.addEventListener('change', (e) => { state.settings.autoSideTicks = e.target.checked; prefsChanged(); save(); });
   $('#opt-game', el)?.addEventListener('change', (e) => { state.settings.showGame = e.target.checked; prefsChanged(); save(); });
   $('#opt-delay', el)?.addEventListener('change', (e) => { state.settings.opponentDelay = +e.target.value; prefsChanged(); save(); });
@@ -724,6 +751,7 @@ const lineOf = (p) => p.ask || p.main;
 function loadPuzzle(id) {
   const p = puzzle(id);
   clearTimeout(T.oppTimer);
+  engineOff();   // off again for every puzzle
   Object.assign(T, {
     p, chess: new Chess(p.fen), ply: 0, reached: 0, firstOk: null, userMoves: [], phase: 'solve',
     attempt: null, auto: [], checked: [], override: false, review: null, explore: null,
@@ -746,6 +774,7 @@ function loadPuzzle(id) {
   setStatus('Finde den besten Zug.');
   $('#result').classList.add('hidden');
   $('#solution-nav').classList.add('hidden');
+  $('#engine').classList.add('hidden');
   $('#explore').classList.add('hidden');
   $('#btn-giveup').classList.remove('hidden');
   $('#btn-next').classList.add('hidden');
@@ -938,6 +967,7 @@ function buildReview(idx) {
     `<button class="mv" data-i="${i + 1}"><span class="n">${moveLabel(p, i)}</span>${esc(m.san)}</button>`).join('');
   $$('#nav-moves .mv').forEach((b) => b.addEventListener('click', () => reviewGo(+b.dataset.i)));
   $('#solution-nav').classList.toggle('hidden', !moves.length);
+  $('#engine').classList.remove('hidden');
   reviewGo(T.review.idx);
 }
 function reviewGo(i) {
@@ -953,17 +983,21 @@ function reviewGo(i) {
     movable: { color: colorOf(ps.turn), dests: dests(new Chess(ps.fen)) }, highlight: { custom: new Map() },
   });
   const nxt = R.moves[R.idx];
-  cg.setAutoShapes(nxt ? [{ orig: nxt.from, dest: nxt.to, brush: 'green' }] : []);
+  bookArrow = nxt ? [{ orig: nxt.from, dest: nxt.to, brush: 'green' }] : [];
+  cg.setAutoShapes(bookArrow);
+  analyse(ps.fen);
   $$('#nav-moves .mv').forEach((b) => b.classList.toggle('cur', +b.dataset.i === R.idx));
   $(`#nav-moves .mv[data-i="${R.idx}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
+// number moves like the book (the puzzle FEN starts at move 1, the book at p.start)
+const bookNumber = (ch) => ch.moveNumber() - new Chess(T.p.fen).moveNumber() + T.p.start;
+
 /* ---------- free play after the puzzle (own moves from any solution position) ---------- */
 function exploreMove(orig, dest) {
   const R = T.review;
   if (!T.explore) T.explore = { from: R.idx, chess: new Chess(R.pos[R.idx].fen), moves: [] };
   const ch = T.explore.chess;
-  // number moves like the book (the puzzle FEN starts at move 1, the book at p.start)
-  const num = ch.moveNumber() - new Chess(T.p.fen).moveNumber() + T.p.start, white = ch.turn() === 'w';
+  const num = bookNumber(ch), white = ch.turn() === 'w';
   let mv;
   try { mv = ch.move({ from: orig, to: dest, promotion: 'q' }); }
   catch { return showExplore(); }
@@ -983,13 +1017,59 @@ function showExplore() {
     fen: ch.fen(), turnColor: colorOf(ch.turn()), check: ch.inCheck(), lastMove: E.moves.at(-1)?.last,
     movable: { color: colorOf(ch.turn()), dests: dests(ch) },
   });
-  cg.setAutoShapes([]);
+  bookArrow = [];
+  cg.setAutoShapes(bookArrow);
+  analyse(ch.fen());
   $$('#nav-moves .mv').forEach((b) => b.classList.toggle('cur', +b.dataset.i === E.from));
   $('#explore-moves').innerHTML = E.moves.map((m, i) =>
     `<span class="mv ${i === E.moves.length - 1 ? 'cur' : ''}"><span class="n">${m.label}</span>${esc(m.san)}</span>`).join('');
   $('#explore-moves').lastElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   $('#explore').classList.remove('hidden');
 }
+/* ---------- engine: judges the position on the board, only after the puzzle is resolved ---------- */
+let engineOn = false, engineFen = null, bookArrow = [];
+function engineOff() {
+  if (engineOn) cg.setAutoShapes(bookArrow);
+  engineOn = false;
+  engineStop();
+  $('#engine-on').checked = false;
+  $('#engine-out').innerHTML = '';
+}
+function analyse(fen) {
+  if (!engineOn) return;
+  engineFen = fen;
+  const ch = new Chess(fen);
+  if (ch.isGameOver()) {
+    engineIdle();
+    $('#engine-out').innerHTML = `<b class="eval">${ch.isCheckmate() ? 'Matt' : 'Remis'}</b>`;
+    return;
+  }
+  $('#engine-out').innerHTML = '<span class="muted">rechnet …</span>';
+  engineGo(fen);
+}
+function showEngine({ depth, cp, mate, pv }) {
+  const ch = new Chess(engineFen);
+  if (ch.isGameOver()) return;   // late output of the position before
+  const sign = ch.turn() === 'w' ? 1 : -1;   // always from White's point of view
+  const val = mate != null
+    ? `${mate * sign > 0 ? 'Weiß' : 'Schwarz'}: Matt in ${Math.abs(mate)}`
+    : `${cp * sign > 0 ? '+' : cp ? '−' : ''}${(Math.abs(cp) / 100).toFixed(1).replace('.', ',')}`;
+  const line = [];
+  for (const u of pv.slice(0, 8)) {
+    const white = ch.turn() === 'w', num = bookNumber(ch);
+    const mv = ch.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+    line.push(`${white ? `${num}.` : line.length ? '' : `${num}…`}${mv.san}`);
+  }
+  $('#engine-out').innerHTML = `<b class="eval">${val}</b> <span class="line">${esc(line.join(' '))}</span> <span class="muted">Tiefe ${depth}</span>`;
+  cg.setAutoShapes([...bookArrow, { orig: pv[0].slice(0, 2), dest: pv[0].slice(2, 4), brush: 'blue' }]);
+}
+$('#engine-on').addEventListener('change', (e) => {
+  e.target.blur();
+  if (!e.target.checked) return engineOff();
+  engineOn = true;
+  engineStart(showEngine, () => { engineOff(); toast('Die Engine konnte nicht geladen werden.', 5000); });
+  analyse(T.explore ? T.explore.chess.fen() : T.review.pos[T.review.idx].fen);
+});
 $('#explore-back').addEventListener('click', () => reviewGo(T.explore ? T.explore.from : T.review.idx));
 
 $('#nav-start').addEventListener('click', () => reviewGo(0));
