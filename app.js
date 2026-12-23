@@ -718,6 +718,9 @@ function startPractice(id) {
 $('#btn-practice-close').addEventListener('click', () => { T.active = false; clearTimeout(T.oppTimer); show('history'); });
 
 /* ---------- puzzle flow ---------- */
+// Moves asked on the board: the variation up to its last ✓ (tools/ask_lines.mjs); without a ✓ the whole main line.
+const lineOf = (p) => p.ask || p.main;
+
 function loadPuzzle(id) {
   const p = puzzle(id);
   clearTimeout(T.oppTimer);
@@ -759,7 +762,7 @@ function setStatus(msg, kind = '') {
 function onUserMove(orig, dest) {
   if (T.phase === 'result' && T.review) return exploreMove(orig, dest);
   if (T.phase !== 'solve') return;
-  const expected = T.p.main[T.ply];
+  const expected = lineOf(T.p)[T.ply];
   const piece = T.chess.get(orig);
   let promotion;
   if (piece?.type === 'p' && (dest[1] === '8' || dest[1] === '1')) {
@@ -779,8 +782,8 @@ function onUserMove(orig, dest) {
   if (correct || mate) {
     if (T.ply === 0) T.firstOk = true;
     T.ply++;
-    T.reached = mate ? T.p.main.length : T.ply;
-    if (mate || T.ply >= T.p.main.length) {
+    T.reached = mate ? lineOf(T.p).length : T.ply;
+    if (mate || T.ply >= lineOf(T.p).length) {
       syncBoard([orig, dest], false);
       return finish('solved');
     }
@@ -797,10 +800,10 @@ function onUserMove(orig, dest) {
 
 function opponentMove() {
   if (T.phase !== 'solve') return;
-  const mv = T.chess.move(T.p.main[T.ply]);
+  const mv = T.chess.move(lineOf(T.p)[T.ply]);
   T.ply++;
   T.reached = T.ply;
-  if (T.ply >= T.p.main.length) {
+  if (T.ply >= lineOf(T.p).length) {
     syncBoard([mv.from, mv.to], false);
     return finish('solved');
   }
@@ -825,10 +828,10 @@ function finish(result, wrongSan) {
   T.phase = 'result';
   if (T.puzRun != null) { T.puzBase += now() - T.puzRun; T.puzRun = null; }
   const p = T.p;
-  T.auto = p.ticks.map((t) => t.ply != null && t.ply < T.reached);
+  T.auto = p.ticks.map((t, i) => (i === p.askTick ? result === 'solved' : t.ply != null && t.ply < T.reached));
   T.checked = p.ticks.map((t, i) => T.auto[i] || (result === 'solved' && state.settings.autoSideTicks && t.ply == null));
 
-  const expected = p.main[T.ply];
+  const expected = lineOf(p)[T.ply];
   const titles = { solved: 'Gelöst', partial: 'Teilweise gelöst', failed: 'Falscher Zug', gaveup: 'Aufgegeben' };
   if (result === 'solved') setStatus('Gelöst! ✓', 'good');
   else if (wrongSan) setStatus(`Du hast <b>${esc(wrongSan)}</b> gespielt. Laut Buch richtig: <b>${esc(expected)}</b>.`, 'bad');
@@ -863,7 +866,7 @@ function finish(result, wrongSan) {
   // review: start at the point where the user stopped, with the right move as arrow
   setTimeout(() => {
     if (T.phase !== 'result' || T.p !== p) return;
-    buildReview(result === 'solved' ? p.main.length : T.ply);
+    buildReview(result === 'solved' ? lineOf(p).length : T.ply);
   }, wrongSan ? 900 : 0);
   renderSessionStats();
 }
@@ -879,7 +882,7 @@ function renderSolution() {
   $('#ticks-help').textContent = p.ticks.length
     ? `1 Punkt für den ersten Zug + 1 je ✓. Grün = gewertet.${canToggle ? ' Klicke ein ✓ an, wenn du diese Variante gesehen hast.' : ''}`
     : '1 Punkt für den ersten Zug.';
-  let html = esc(p.text).replace(/\{\{T(\d+)\}\}/g, (_, k) => {
+  let html = esc(p.text.slice(0, p.textEnd)).replace(/\{\{T(\d+)\}\}/g, (_, k) => {
     k = +k;
     const on = T.override || T.checked[k];
     const cls = ['tick', on ? 'on' : '', T.auto[k] && !T.override ? 'auto' : '', !canToggle ? 'disabled' : ''].join(' ');
@@ -925,7 +928,7 @@ function buildReview(idx) {
   const ch = new Chess(p.fen);
   const pos = [{ fen: ch.fen(), last: null, check: ch.inCheck(), turn: ch.turn() }];
   const moves = [];
-  for (const san of p.main) {
+  for (const san of lineOf(p)) {
     const mv = ch.move(san);
     moves.push(mv);
     pos.push({ fen: ch.fen(), last: [mv.from, mv.to], check: ch.inCheck(), turn: ch.turn() });
