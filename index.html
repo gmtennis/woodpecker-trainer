@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Woodpecker-Trainer</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23b8432f'/%3E%3Cpath d='M9 24V10l7 7 7-7v14' fill='none' stroke='white' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
 <!-- iPhone: "Zum Home-Bildschirm" opens it like an app -->
@@ -21,8 +21,8 @@
 <header class="top">
   <div class="brand"><span class="logo">W</span> <span class="brand-name">Woodpecker-Trainer</span> <span id="sync-status" class="sync-pill hidden"></span></div>
   <nav>
-    <button data-view="home" class="nav-btn active">Übersicht</button>
-    <button data-view="history" class="nav-btn">Verlauf</button>
+    <button data-view="home" class="nav-btn active"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Übersicht</button>
+    <button data-view="history" class="nav-btn"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>Verlauf</button>
   </nav>
 </header>
 
@@ -32,14 +32,20 @@
 
   <!-- ============ TRAINING ============ -->
   <section id="view-train" class="view">
+    <div class="m-top">
+      <button id="m-back" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div id="m-title"></div>
+      <div id="m-clock">0:00</div>
+    </div>
     <div class="train">
       <div class="board-col">
+        <div id="m-tile" class="m-tile"></div>
         <div class="board-wrap">
           <div id="board" class="cg-wrap-host"></div>
           <div id="pause-cover" class="pause-cover hidden">
             <div>
               <div class="pause-title">Pausiert</div>
-              <button class="btn primary" id="btn-resume">Weiter (P)</button>
+              <button class="btn primary" id="btn-resume">Weiter <kbd>P</kbd></button>
             </div>
           </div>
         </div>
@@ -49,6 +55,9 @@
           <div id="nav-moves" class="nav-moves"></div>
           <button class="btn icon" id="nav-next" title="Vor (→)">▶</button>
           <button class="btn icon" id="nav-end" title="Ende (Ende)">⏭</button>
+          <div id="var-nav" class="var-nav hidden">
+            <button id="var-prev" aria-label="Vorige Variante">‹</button><span id="var-count"></span><button id="var-next" aria-label="Nächste Variante">›</button>
+          </div>
         </div>
         <div id="explore" class="explore hidden">
           <span class="muted">Eigene Züge:</span>
@@ -108,6 +117,7 @@
         <div class="session-stats" id="session-stats"></div>
       </aside>
     </div>
+    <div id="m-bar" class="m-bar"></div>
   </section>
 
   <!-- ============ HISTORY ============ -->

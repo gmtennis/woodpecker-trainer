@@ -1,6 +1,7 @@
 import { Chess } from './vendor/chess.js';
 import { Chessground } from './vendor/chessground.min.js';
 import { GH_MODE, GhError, ghConfig, ghSetup, ghForget, ghPuzzles, ghPull, ghSave, ghBackup, ghStatus } from './github.js';
+import { buildTree, cleanSan } from './lines.js';
 import { ENGINE_VERSION, engineStart, engineStop, engineIdle, engineGo, engineCheck } from './engine.js';
 
 /* =====================================================================
@@ -21,7 +22,6 @@ const MIN_RATE_COUNT = 10;   // points per hour only for sessions with more puzz
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const cleanSan = (s) => String(s).replace(/[+#!?]+$/, '');
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const now = () => performance.now();
 
@@ -275,6 +275,7 @@ function methodComplete() {
    ===================================================================== */
 function show(view) {
   if (view !== 'train') engineOff();
+  document.body.classList.toggle('training', view === 'train');
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
   $$('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'home') renderHome();
@@ -652,6 +653,7 @@ setInterval(() => {
   if (!T.active) return;
   $('#session-clock').textContent = fmtClock(sessMs());
   $('#puzzle-clock').textContent = fmtClock(puzMs());
+  $('#m-clock').textContent = fmtClock(T.phase === 'solve' ? puzMs() : T.puzBase);
   if (T.mode === 'session' && T.session && now() - lastPersist > 30000) {
     lastPersist = now();
     T.session.activeMs = Math.round(sessMs());
@@ -675,6 +677,7 @@ function togglePause(force) {
   }
   $('#pause-cover').classList.toggle('hidden', !p);
   $('#btn-pause').textContent = p ? 'Weiter' : 'Pause';
+  renderBar();
 }
 
 /* ---------- session lifecycle ---------- */
@@ -754,7 +757,7 @@ function loadPuzzle(id) {
   engineOff();   // off again for every puzzle
   Object.assign(T, {
     p, chess: new Chess(p.fen), ply: 0, reached: 0, firstOk: null, userMoves: [], phase: 'solve',
-    attempt: null, auto: [], checked: [], override: false, review: null, explore: null,
+    attempt: null, auto: [], checked: [], override: false, review: null, explore: null, tree: null,
     puzBase: 0, puzRun: T.paused ? null : now(),
   });
   cg.set({ orientation: colorOf(p.side), highlight: { custom: new Map() } });
@@ -779,6 +782,9 @@ function loadPuzzle(id) {
   $('#btn-giveup').classList.remove('hidden');
   $('#btn-next').classList.add('hidden');
   renderSessionStats();
+  $('#m-title').innerHTML = `Aufgabe ${p.id} <span class="tag ${p.level}">${LEVEL[p.level]}</span>`;
+  $('.panel').scrollTop = 0;
+  renderBar();
   document.body.dispatchEvent(new Event('chessground.resize'));
 }
 
@@ -786,6 +792,7 @@ function setStatus(msg, kind = '') {
   const s = $('#status');
   s.innerHTML = msg;
   s.className = `status ${kind}`;
+  renderTile();
 }
 
 function onUserMove(orig, dest) {
@@ -804,6 +811,7 @@ function onUserMove(orig, dest) {
   let mv;
   try { mv = T.chess.move({ from: orig, to: dest, promotion }); }
   catch { syncBoard(null, true); return; }
+  haptic();
   T.userMoves.push(mv.san);
   const mate = T.chess.isCheckmate();
   const correct = expected && cleanSan(mv.san) === cleanSan(expected);
@@ -860,6 +868,7 @@ function finish(result, wrongSan) {
   T.auto = p.ticks.map((t, i) => (i === p.askTick ? result === 'solved' : t.ply != null && t.ply < T.reached));
   T.checked = p.ticks.map((t, i) => T.auto[i] || (result === 'solved' && state.settings.autoSideTicks && t.ply == null));
 
+  T.tree = buildTree(p, Chess);
   const expected = lineOf(p)[T.ply];
   const titles = { solved: 'Gelöst', partial: 'Teilweise gelöst', failed: 'Falscher Zug', gaveup: 'Aufgegeben' };
   if (result === 'solved') setStatus('Gelöst! ✓', 'good');
@@ -911,7 +920,14 @@ function renderSolution() {
   $('#ticks-help').textContent = p.ticks.length
     ? `1 Punkt für den ersten Zug + 1 je ✓. Grün = gewertet.${canToggle ? ' Klicke ein ✓ an, wenn du diese Variante gesehen hast.' : ''}`
     : '1 Punkt für den ersten Zug.';
-  let html = esc(p.text.slice(0, p.textEnd)).replace(/\{\{T(\d+)\}\}/g, (_, k) => {
+  // moves become links to their position
+  let text = '', from = 0;
+  for (const m of T.tree.marks) {
+    text += `${esc(p.text.slice(from, m.at))}<span class="tm" data-n="${m.n.id}">${esc(p.text.slice(m.at, m.end))}</span>`;
+    from = m.end;
+  }
+  text += esc(p.text.slice(from, p.textEnd));
+  let html = text.replace(/\{\{T(\d+)\}\}/g, (_, k) => {
     k = +k;
     const on = T.override || T.checked[k];
     const cls = ['tick', on ? 'on' : '', T.auto[k] && !T.override ? 'auto' : '', !canToggle ? 'disabled' : ''].join(' ');
@@ -920,9 +936,16 @@ function renderSolution() {
   });
   if (!p.text) html = esc(p.main.join(' '));
   $('#solution-text').innerHTML = html;
+  $$('#solution-text .tm').forEach((el) => el.addEventListener('click', () => {
+    if (T.review) { haptic(); reviewGo(T.review.nodes[+el.dataset.n]); }
+  }));
+  markText();
+  renderTile();
+  renderBar();
   $$('#solution-text .tick').forEach((el) => el.addEventListener('click', () => {
     const k = +el.dataset.k;
     if (T.auto[k] || !(T.firstOk || T.override) || T.override) return;
+    haptic();
     T.checked[k] = !T.checked[k];
     updateAttempt();
     renderSolution();
@@ -952,42 +975,83 @@ function moveLabel(p, i) {
   const num = p.start + Math.floor((i + (p.side === 'b' ? 1 : 0)) / 2);
   return white ? `${num}.` : (i === 0 ? `${num}…` : '');
 }
+const pathTo = (n) => { const l = []; for (; n; n = n.parent) l.unshift(n); return l; };
 function buildReview(idx) {
-  const p = T.p;
-  const ch = new Chess(p.fen);
-  const pos = [{ fen: ch.fen(), last: null, check: ch.inCheck(), turn: ch.turn() }];
-  const moves = [];
-  for (const san of lineOf(p)) {
-    const mv = ch.move(san);
-    moves.push(mv);
-    pos.push({ fen: ch.fen(), last: [mv.from, mv.to], check: ch.inCheck(), turn: ch.turn() });
-  }
-  T.review = { pos, moves, idx: Math.min(idx, moves.length) };
-  $('#nav-moves').innerHTML = moves.map((m, i) =>
-    `<button class="mv" data-i="${i + 1}"><span class="n">${moveLabel(p, i)}</span>${esc(m.san)}</button>`).join('');
-  $$('#nav-moves .mv').forEach((b) => b.addEventListener('click', () => reviewGo(+b.dataset.i)));
-  $('#solution-nav').classList.toggle('hidden', !moves.length);
+  const { root, nodes, leaves } = T.tree;
+  T.review = { root, nodes, leaves, leaf: leaves[0], cur: root };
+  $('#solution-nav').classList.toggle('hidden', nodes.length < 2);
   $('#engine').classList.remove('hidden');
-  reviewGo(T.review.idx);
+  reviewGo(pathTo(leaves[0])[idx]);
 }
-function reviewGo(i) {
+// Shows a node of the variation tree; leaf = the variation it is walked in (default: stay in the current one)
+function reviewGo(n, leaf) {
   const R = T.review;
-  if (!R) return;
+  if (!R || !n) return;
   T.explore = null;
   $('#explore').classList.add('hidden');
-  R.idx = Math.max(0, Math.min(R.pos.length - 1, i));
-  const ps = R.pos[R.idx];
+  R.leaf = leaf || (pathTo(R.leaf).includes(n) ? R.leaf : R.leaves.find((l) => pathTo(l).includes(n)));
+  R.cur = n;
+  const ch = new Chess(n.fen), line = pathTo(R.leaf), nxt = line[line.indexOf(n) + 1];
   cg.set({
-    fen: ps.fen, turnColor: colorOf(ps.turn), check: ps.check, lastMove: ps.last || undefined,
-    // free play from here: legal moves for the side to move, no engine
-    movable: { color: colorOf(ps.turn), dests: dests(new Chess(ps.fen)) }, highlight: { custom: new Map() },
+    fen: n.fen, turnColor: colorOf(ch.turn()), check: ch.inCheck(), lastMove: n.last || undefined,
+    // free play from here: legal moves for the side to move
+    movable: { color: colorOf(ch.turn()), dests: dests(ch) }, highlight: { custom: new Map() },
   });
-  const nxt = R.moves[R.idx];
-  bookArrow = nxt ? [{ orig: nxt.from, dest: nxt.to, brush: 'green' }] : [];
+  bookArrow = nxt ? [{ orig: nxt.last[0], dest: nxt.last[1], brush: 'green' }] : [];
   cg.setAutoShapes(bookArrow);
-  analyse(ps.fen);
-  $$('#nav-moves .mv').forEach((b) => b.classList.toggle('cur', +b.dataset.i === R.idx));
-  $(`#nav-moves .mv[data-i="${R.idx}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  analyse(n.fen);
+  renderLine();
+}
+// Next move; at the end of a variation on to the next one in the book
+function reviewNext() {
+  const R = T.review;
+  if (!R || T.explore) return;
+  const line = pathTo(R.leaf), i = line.indexOf(R.cur);
+  if (i < line.length - 1) reviewGo(line[i + 1]);
+  else if (R.leaf !== R.leaves.at(-1)) variationGo(1);
+}
+function reviewPrev() {
+  if (T.explore) exploreBack();
+  else if (T.review) reviewGo(T.review.cur.parent);
+}
+// Jumps to the move with which the next / previous variation branches off
+function variationGo(step) {
+  const R = T.review, len = R.leaves.length;
+  const leaf = R.leaves[(R.leaves.indexOf(R.leaf) + step + len) % len];
+  const old = pathTo(R.leaf);
+  reviewGo(pathTo(leaf).find((n) => !old.includes(n)) || leaf, leaf);
+}
+function renderLine() {
+  const R = T.review, line = pathTo(R.leaf);
+  $('#nav-moves').innerHTML = line.slice(1).map((n) =>
+    `<button class="mv ${n === R.cur ? 'cur' : ''}" data-n="${n.id}"><span class="n">${moveLabel(T.p, n.ply)}</span>${esc(n.san)}</button>`).join('');
+  $$('#nav-moves .mv').forEach((b) => b.addEventListener('click', () => { haptic(); reviewGo(R.nodes[+b.dataset.n]); }));
+  reveal($('#nav-moves .cur'));
+  $('#var-nav').classList.toggle('hidden', R.leaves.length < 2);
+  $('#var-count').textContent = `Variante ${R.leaves.indexOf(R.leaf) + 1}/${R.leaves.length}`;
+  markText();
+  renderBar();
+}
+// the same position in the solution text
+function markText() {
+  const R = T.review;
+  if (!R) return;
+  const line = new Set(pathTo(R.leaf).map((n) => n.id));
+  $$('#solution-text .tm').forEach((el) => {
+    const id = +el.dataset.n;
+    el.classList.toggle('line', line.has(id));
+    el.classList.toggle('cur', id === R.cur.id && !T.explore);
+  });
+  reveal($('#solution-text .tm.cur'));
+}
+// scrolls only the box around el, never the page
+function reveal(el) {
+  let box = el?.parentElement;
+  while (box && !(/auto|scroll/.test(getComputedStyle(box).overflow) && (box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth))) box = box.parentElement;
+  if (!box || box === document.body || box === document.documentElement) return;
+  const e = el.getBoundingClientRect(), b = box.getBoundingClientRect(), pad = 28;
+  if (e.top < b.top + pad) box.scrollTop -= b.top + pad - e.top; else if (e.bottom > b.bottom - pad) box.scrollTop += e.bottom - b.bottom + pad;
+  if (e.left < b.left + pad) box.scrollLeft -= b.left + pad - e.left; else if (e.right > b.right - pad) box.scrollLeft += e.right - b.right + pad;
 }
 // number moves like the book (the puzzle FEN starts at move 1, the book at p.start)
 const bookNumber = (ch) => ch.moveNumber() - new Chess(T.p.fen).moveNumber() + T.p.start;
@@ -995,7 +1059,10 @@ const bookNumber = (ch) => ch.moveNumber() - new Chess(T.p.fen).moveNumber() + T
 /* ---------- free play after the puzzle (own moves from any solution position) ---------- */
 function exploreMove(orig, dest) {
   const R = T.review;
-  if (!T.explore) T.explore = { from: R.idx, chess: new Chess(R.pos[R.idx].fen), moves: [] };
+  const known = !T.explore && R.cur.kids.find((k) => k.last[0] === orig && k.last[1] === dest);
+  haptic();
+  if (known) return reviewGo(known);   // a book move: stay in the book
+  if (!T.explore) T.explore = { from: R.cur, chess: new Chess(R.cur.fen), moves: [] };
   const ch = T.explore.chess;
   const num = bookNumber(ch), white = ch.turn() === 'w';
   let mv;
@@ -1020,7 +1087,9 @@ function showExplore() {
   bookArrow = [];
   cg.setAutoShapes(bookArrow);
   analyse(ch.fen());
-  $$('#nav-moves .mv').forEach((b) => b.classList.toggle('cur', +b.dataset.i === E.from));
+  $$('#nav-moves .mv').forEach((b) => b.classList.toggle('cur', +b.dataset.n === E.from.id));
+  markText();
+  renderBar();
   $('#explore-moves').innerHTML = E.moves.map((m, i) =>
     `<span class="mv ${i === E.moves.length - 1 ? 'cur' : ''}"><span class="n">${m.label}</span>${esc(m.san)}</span>`).join('');
   $('#explore-moves').lastElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1065,17 +1134,20 @@ function showEngine({ depth, cp, mate, pv }) {
 }
 $('#engine-on').addEventListener('change', (e) => {
   e.target.blur();
+  setTimeout(renderBar);
   if (!e.target.checked) return engineOff();
   engineOn = true;
   engineStart(showEngine, () => { engineOff(); toast('Die Engine konnte nicht geladen werden.', 5000); });
-  analyse(T.explore ? T.explore.chess.fen() : T.review.pos[T.review.idx].fen);
+  analyse(T.explore ? T.explore.chess.fen() : T.review.cur.fen);
 });
-$('#explore-back').addEventListener('click', () => reviewGo(T.explore ? T.explore.from : T.review.idx));
+$('#explore-back').addEventListener('click', () => reviewGo(T.explore ? T.explore.from : T.review.cur));
 
-$('#nav-start').addEventListener('click', () => reviewGo(0));
-$('#nav-prev').addEventListener('click', () => (T.explore ? exploreBack() : reviewGo(T.review.idx - 1)));
-$('#nav-next').addEventListener('click', () => reviewGo(T.review.idx + 1));
-$('#nav-end').addEventListener('click', () => reviewGo(1e9));
+$('#nav-start').addEventListener('click', () => reviewGo(T.review.root));
+$('#nav-prev').addEventListener('click', reviewPrev);
+$('#nav-next').addEventListener('click', reviewNext);
+$('#nav-end').addEventListener('click', () => reviewGo(T.review.leaf));
+$('#var-prev').addEventListener('click', () => { haptic(); variationGo(-1); });
+$('#var-next').addEventListener('click', () => { haptic(); variationGo(1); });
 
 /* ---------- next / controls ---------- */
 function next() {
@@ -1108,8 +1180,115 @@ function renderSessionStats() {
   el.innerHTML = `
     <div><div class="v">${st.count}</div><div class="l">Aufgaben heute</div></div>
     <div><div class="v">${st.points}/${st.max}</div><div class="l">Punkte (${pct(st.points, st.max)} %)</div></div>
-    <div><div class="v">${cs.count}/${cs.total}</div><div class="l">Zyklus-Fortschritt</div></div>`;
+    <div><div class="v">${cs.count}/${cs.total}</div><div class="l">Zyklus-Fortschritt</div></div>
+    <div class="chips">${T.session.attempts.slice(-24).map((a) => `<i class="${a.points === a.max ? 'full' : a.points ? 'part' : 'fail'}"></i>`).join('')}</div>`;
 }
+
+/* ---------- phone layout (built like the Lichess app): tile above the board, fixed bar below ---------- */
+// iOS lets web pages vibrate only through a switch control: real taps on one always work (the bar buttons
+// are switches), a click from code only up to iOS 26.4. Android has navigator.vibrate.
+const hapticLabel = document.createElement('label');
+hapticLabel.hidden = true;
+hapticLabel.innerHTML = '<input type="checkbox" switch tabindex="-1">';
+document.body.append(hapticLabel);
+const touch = matchMedia('(pointer: coarse)');
+function haptic() {
+  if (!touch.matches) return;
+  if (navigator.vibrate) navigator.vibrate(12);
+  else hapticLabel.click();
+}
+
+function renderTile() {
+  const done = T.phase === 'result', st = $('#status');
+  const { pts, max } = points();
+  const good = st.classList.contains('good');
+  const icon = done ? (pts === max ? '✓' : pts ? '◐' : '✕') : good ? '✓' : '';
+  const cls = done ? (pts === max ? 'full' : pts ? 'part' : 'fail') : good ? 'full' : '';
+  const title = done ? $('#result-title').textContent : good ? 'Richtig!' : T.p.side === 'w' ? 'Weiß am Zug' : 'Schwarz am Zug';
+  const sub = done && good ? `${T.tree.leaves.length > 1 ? `${T.tree.leaves.length} Varianten zum Durchklicken` : 'Lösung zum Durchklicken'}`
+    : !done && good ? 'Weiter …' : st.innerHTML;
+  $('#m-tile').className = `m-tile ${cls}`;
+  $('#m-tile').innerHTML = `${icon ? `<span class="ic">${icon}</span>` : `<span class="ic king cg-wrap"><piece class="king ${colorOf(T.p.side)}"></piece></span>`}
+    <div class="tx"><b>${title}</b><span>${sub}</span></div>${done ? `<span class="pts">${pts}/${max}</span>` : ''}`;
+}
+
+const ICON = {
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  pause: '<path d="M9 5v14M15 5v14"/>',
+  play: '<path d="M7 5l12 7-12 7z" fill="currentColor"/>',
+  flag: '<path d="M6 21V4h11l-2 4 2 4H6"/>',
+  engine: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>',
+  prev: '<path d="M15 5l-7 7 7 7"/>',
+  next: '<path d="M9 5l7 7-7 7"/>',
+};
+const BAR = {
+  menu: ['Menü', () => menuSheet()],
+  pause: ['Pause', () => togglePause()],
+  flag: ['Lösung', () => giveUp()],
+  engine: ['Engine', () => $('#engine-on').click()],
+  play: ['Weiter', () => next()],
+  prev: ['Zurück', () => reviewPrev(), true],
+  next: ['Vor', () => reviewNext(), true],
+};
+for (const [k, [label, run, repeat]] of Object.entries(BAR)) {
+  const b = document.createElement('label');
+  b.className = `mb mb-${k}`;
+  b.innerHTML = `<input type="checkbox" switch aria-label="${label}"><svg viewBox="0 0 24 24">${ICON[k]}</svg><span>${label}</span>`;
+  const inp = b.firstChild;
+  let timer = null, held = false;
+  inp.addEventListener('click', () => {
+    inp.blur();
+    if (held) { held = false; return; }
+    navigator.vibrate?.(12);
+    run();
+  });
+  if (repeat) {   // hold to run through the moves, faster and faster
+    const tick = (delay) => { timer = setTimeout(() => { held = true; run(); tick(Math.max(90, delay * 0.6)); }, delay); };
+    b.addEventListener('pointerdown', () => { held = false; clearTimeout(timer); tick(450); });
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => clearTimeout(timer));
+  }
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+  $('#m-bar').append(b);
+}
+function renderBar() {
+  const done = T.phase === 'result', R = T.review;
+  const on = done ? ['menu', 'engine', 'play', 'prev', 'next'] : T.mode === 'session' ? ['menu', 'pause', 'flag'] : ['menu', 'flag'];
+  for (const k of Object.keys(BAR)) $(`.mb-${k}`).classList.toggle('hidden', !on.includes(k));
+  const dis = (k, v) => { $(`.mb-${k} input`).disabled = !!v; };
+  dis('prev', !R || (!T.explore && !R.cur.parent));
+  dis('next', !R || T.explore || (R.cur === R.leaf && R.leaf === R.leaves.at(-1)));
+  dis('engine', !R);
+  dis('flag', T.paused);
+  $('.mb-engine').classList.toggle('on', $('#engine-on').checked);
+  $('.mb-pause').classList.toggle('on', T.paused);
+  $('.mb-play').dataset.grade = $('#btn-next').dataset.grade || '';
+}
+function menuSheet() {
+  const small = document.body.classList.contains('small-board');
+  const items = [
+    ['Brett drehen', () => cg.toggleOrientation()],
+    [small ? 'Großes Brett' : 'Kleines Brett (mehr Platz für die Lösung)', () => setSmallBoard(!small)],
+    ...(T.mode === 'session' ? [['Session beenden', () => $('#btn-end').click()]] : [['Übung schließen', () => $('#btn-practice-close').click()]]),
+  ];
+  dialog(`<div class="sheet">${items.map(([t], i) => `<button data-i="${i}">${t}</button>`).join('')}<button data-close class="muted">Abbrechen</button></div>`,
+    (d) => $$('.sheet [data-i]', d).forEach((b) => b.addEventListener('click', () => { d.close(); haptic(); items[+b.dataset.i][1](); })));
+}
+function setSmallBoard(v) {
+  document.body.classList.toggle('small-board', v);
+  try { localStorage.setItem('wp-small-board', v ? '1' : ''); } catch { /* ignore */ }
+  document.body.dispatchEvent(new Event('chessground.resize'));
+}
+try { document.body.classList.toggle('small-board', !!localStorage.getItem('wp-small-board')); } catch { /* ignore */ }
+$('#m-back').addEventListener('click', () => (T.mode === 'practice' ? $('#btn-practice-close') : $('.nav-btn[data-view="home"]')).click());
+
+// swipe across the solution: next / previous variation
+let swipe = null;
+$('.panel').addEventListener('touchstart', (e) => { swipe = e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+$('.panel').addEventListener('touchend', (e) => {
+  if (!swipe || !T.review || T.phase !== 'result' || T.review.leaves.length < 2) return;
+  const dx = e.changedTouches[0].clientX - swipe[0], dy = e.changedTouches[0].clientY - swipe[1];
+  if (Math.abs(dx) > 60 && Math.abs(dy) < 40) { haptic(); variationGo(dx < 0 ? 1 : -1); }
+});
 
 $('#btn-giveup').addEventListener('click', giveUp);
 $('#btn-next').addEventListener('click', next);
@@ -1134,10 +1313,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || (e.key === ' ' && T.phase === 'result')) { e.preventDefault(); next(); }
   else if ((e.key === 'p' || e.key === 'P') && T.mode === 'session') togglePause();
   else if (T.review && T.phase === 'result') {
-    if (e.key === 'ArrowLeft') T.explore ? exploreBack() : reviewGo(T.review.idx - 1);
-    else if (e.key === 'ArrowRight') { if (!T.explore) reviewGo(T.review.idx + 1); }
-    else if (e.key === 'Home') reviewGo(0);
-    else if (e.key === 'End') reviewGo(1e9);
+    if (e.key === 'ArrowLeft') reviewPrev();
+    else if (e.key === 'ArrowRight') reviewNext();
+    else if (e.key === 'Home') reviewGo(T.review.root);
+    else if (e.key === 'End') reviewGo(T.review.leaf);
   }
 });
 window.addEventListener('beforeunload', () => {
