@@ -89,6 +89,11 @@ function mergeInto(dst, src, from) {
   if (!src || !src.version) return;
   for (const rc of src.cycles || []) {
     const c = dst.cycles.find((x) => x.id === rc.id);
+    if (c && rc.aborted && (rc.resumed || 0) < (c.resumed || 0)) continue;   // ended there before it was resumed here
+    if (c && (rc.resumed || 0) > (c.resumed || 0)) {   // resumed on another device
+      if (c.aborted) Object.assign(c, { finishedAt: null, cursor: rc.cursor, aborted: false });
+      c.resumed = rc.resumed;
+    }
     if (!c) dst.cycles.push(structuredClone(rc));
     else if (rc.finishedAt && !c.finishedAt) Object.assign(c, { finishedAt: rc.finishedAt, cursor: null });
     else if (!c.finishedAt && rc.cursor > c.cursor) c.cursor = rc.cursor;
@@ -408,9 +413,12 @@ function cycleAbortedCard(c) {
         <h2>Zyklus ${n} beendet</h2>
         <div class="muted">Vorzeitig beendet am ${fmtDate(c.finishedAt)} · ${st.count} von ${st.total} Aufgaben · ${st.max ? pct(st.points, st.max) : 0} % der Punkte</div>
       </div>
-      <button class="btn danger" id="delete-cycle">Zyklus löschen</button>
+      <div class="row">
+        <button class="btn danger" id="delete-cycle">Zyklus löschen</button>
+        ${st.count < st.total ? '<button class="btn primary big" id="resume-cycle">Zyklus wieder aufnehmen</button>' : ''}
+      </div>
     </div>
-    <p class="muted" style="margin:12px 0 0">Ein beendeter Zyklus zählt nicht für die Halbierungs-Regel. Lösche ihn, wenn er gar nicht mehr in der Statistik auftauchen soll, oder starte einfach einen neuen.</p>
+    <p class="muted" style="margin:12px 0 0">Versehentlich beendet? Nimm ihn wieder auf und mach bei der nächsten offenen Aufgabe weiter. Ein beendeter Zyklus zählt nicht für die Halbierungs-Regel. Lösche ihn, wenn er gar nicht mehr in der Statistik auftauchen soll, oder starte einfach einen neuen.</p>
     ${presetPicker(c.setFrom, c.setTo, c.targetDays)}
     <div class="row" style="margin-top:16px"><button class="btn primary big" id="start-cycle">Neuen Zyklus starten</button></div>
   </div>`;
@@ -420,7 +428,7 @@ function endCycle(c) {
   const st = cycleStats(c);
   dialog(`<h2>Zyklus ${state.cycles.indexOf(c) + 1} beenden?</h2>
     <p>Du hast ${st.count} von ${st.total} Aufgaben gelöst. Der Zyklus wird als <b>abgebrochen</b> markiert und zählt nicht für die Halbierungs-Regel.
-    Danach kannst du ihn löschen oder einen neuen starten.</p>
+    Danach kannst du ihn wieder aufnehmen, löschen oder einen neuen starten.</p>
     <div class="dialog-actions"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="do-end-cycle">Beenden</button></div>`,
   (d) => $('#do-end-cycle', d).addEventListener('click', () => {
     const s = openSession();
@@ -430,6 +438,15 @@ function endCycle(c) {
     d.close();
     renderHome();
   }));
+}
+
+// resumed counts up, so copies that still say "ended" (other devices, own file) can't end the cycle again
+function resumeCycle(c) {
+  const solved = new Set(cycleAttempts(c).map((a) => a.pid));
+  Object.assign(c, { finishedAt: null, aborted: false, cursor: setIds(c).find((id) => !solved.has(id)), resumed: (c.resumed || 0) + 1 });
+  save(true);
+  renderHome();
+  toast(`Zyklus ${state.cycles.indexOf(c) + 1} wieder aufgenommen: weiter mit #${c.cursor}.`);
 }
 
 function deleteCycle(c) {
@@ -579,6 +596,7 @@ function bindHome(el) {
   $('#start-session', el)?.addEventListener('click', startOrResumeSession);
   $('#close-session', el)?.addEventListener('click', () => { closeSession(openSession()); renderHome(); });
   $('#end-cycle', el)?.addEventListener('click', () => endCycle(lastCycle()));
+  $('#resume-cycle', el)?.addEventListener('click', () => resumeCycle(lastCycle()));
   $('#delete-cycle', el)?.addEventListener('click', () => deleteCycle(lastCycle()));
   $('#engine-check', el)?.addEventListener('click', () => checkEngine(el));
   $('#opt-side', el)?.addEventListener('change', (e) => { state.settings.autoSideTicks = e.target.checked; prefsChanged(); save(); });
