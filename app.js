@@ -108,7 +108,8 @@ function mergeInto(dst, src, from) {
     for (const ra of rs.attempts) {
       const a = have.get(`${ra.pid}|${ra.at}`);
       if (!a) s.attempts.push(structuredClone(ra));
-      else if (owner) Object.assign(a, structuredClone(ra));
+      // fix: score corrected afterwards in the file; beats every copy without the correction
+      else if ((ra.fix || 0) > (a.fix || 0) || (owner && (ra.fix || 0) === (a.fix || 0))) Object.assign(a, structuredClone(ra));
     }
     s.attempts.sort((x, y) => (x.at < y.at ? -1 : 1));
     s.activeMs = Math.max(s.activeMs || 0, rs.activeMs || 0);
