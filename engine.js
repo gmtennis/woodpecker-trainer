@@ -17,7 +17,7 @@ export function engineStart(onInfo, onError) {
   worker.onmessage = ({ data }) => {
     if (typeof data !== 'string') return;
     if (data.startsWith('bestmove')) { running--; return; }
-    const m = data.match(/^info .*?\bdepth (\d+) .*?\bscore (cp|mate) (-?\d+)(?! (?:lower|upper)bound).*? pv (.+)$/);
+    const m = data.match(/^info .*?\bdepth (\d+) .*?\bscore (cp|mate) (-?\d+)\b(?! (?:lower|upper)bound).*? pv (.+)$/);
     if (m && running === 1) listener({ depth: +m[1], [m[2]]: +m[3], pv: m[4].trim().split(' ') });
   };
   worker.postMessage('uci');

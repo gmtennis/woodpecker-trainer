@@ -2,20 +2,31 @@
    Used by the app (clickable variations) and by tools/ask_lines.mjs. */
 const RE = /\{\{T(\d+)\}\}|([()])|(?:(\d+)(\.\.\.|\.)\s*)?((?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?|O-O-O|O-O))(?![a-z0-9])/g;
 const PROSE = /(?:\b(?:on|to|from|the|and|or|of|at|via|for|against|both|square|pawn)\s|-)$/i;
+// "threatens 25.Bxe6", "followed by 26.Rc3": moves the opponent has not allowed yet, not a variation
+const THREAT = /\b(?:threaten(?:s|ing|ed)?(?! move)|threats?(?: (?:is|was|are|were|of)|: )|defen[cs]es? against|defend(?:s|ing|ed)? against|followed by|prevent(?:s|ing)?|stop(?:s|ping)?|protects? against|intending|planning)(?<=[\w ])(?:(?! after | but )[^.,;:()\d]){0,40}$/i;
 export const cleanSan = (s) => String(s).replace(/[+#!?]+$/, '');
+// moves from the diagram to a node, the key of p.flags and p.res
+export const lineKey = (n) => { const l = []; for (; n.parent; n = n.parent) l.unshift(cleanSan(n.san)); return l.join(' '); };
 
-// Moves in the text: ply counted from the diagram, bracket nesting (path), position in the text
+// Moves in the text: ply counted from the diagram, bracket nesting (path), position in the text.
+// p.bold has one digit per move: 1 = printed in bold in the book, i.e. a move of the main line,
+// 2 = only mentioned (a threat or a plan), not a variation, 3 = continues the main line despite side lines before it.
 export function tokens(p) {
   const off = p.side === 'b' ? 1 : 0, out = [];
-  let prev = null, path = [0], id = 0;
+  let prev = null, path = [0], id = 0, k = 0, main = -1;
   for (const m of p.text.matchAll(RE)) {
     const at = m.index, end = at + m[0].length;
     if (m[1] != null) { out.push({ tick: +m[1], at, end }); continue; }
     if (m[2] === '(') { path = [...path, ++id]; continue; }
     if (m[2]) { if (path.length > 1) path = path.slice(0, -1); continue; }
     if (!m[3] && (prev == null || PROSE.test(p.text.slice(0, at)))) continue;
-    const ply = m[3] ? (+m[3] - p.start) * 2 + (m[4] === '...' ? 1 : 0) - off : prev + 1;
-    out.push({ ply, san: m[5], numbered: !!m[3], path, at, end });
+    const mark = p.bold?.[k++], bold = mark === '1';
+    const ply = m[3] ? (+m[3] - p.start) * 2 + (m[4] === '...' ? 1 : 0) - off : bold ? main + 1 : prev + 1;
+    if (bold) main = ply;
+    const last = out.findLast((t) => t.san), gap = last ? p.text.slice(last.end, at) : '';
+    const threat = !bold && (mark === '2' || THREAT.test(p.text.slice(Math.max(0, at - 70), at)) || (!!last?.threat && (
+      (ply === last.ply + 1 && /^[+#!?]*(?: mate)?\s*$/.test(gap)) || (ply === last.ply && /^[+#!?]*(?: mate)?,?\s*(?:and|or|as well as)?\s*$/.test(gap)))));
+    out.push({ ply, san: m[5], numbered: !!m[3], bold, threat, onMain: bold || mark === '3', path, at, end });
     prev = ply;
   }
   return out;
@@ -60,8 +71,10 @@ export function buildTree(p, Chess) {
     }
   }
   const marks = [], seen = [];
+  let mainPly = -1;   // how far the main line is printed so far
   for (const t of all) {
     if (t.tick != null || t.ply < 0) continue;
+    if (t.bold) mainPly = t.ply;
     const last = seen.at(-1), prev = t.ply - 1;
     const black = (p.side === 'b') === (t.ply % 2 === 0);
     const gap = last ? p.text.slice(last.t.end, t.at) : '';
@@ -69,30 +82,35 @@ export function buildTree(p, Chess) {
     const isMain = p.main[t.ply] && cleanSan(p.main[t.ply]) === cleanSan(t.san);
     const follows = last?.t.ply === prev && inside(last);
     const before = seen.filter((s) => s.t.ply === prev && inside(s)).map((s) => s.n).reverse();
-    const parents = [
+    const parents = t.onMain ? [mainAt(t.ply)] : [
+      // a side line goes on, even if the same move is also played in the main line
+      ...(follows && !last.t.bold ? [last.n] : []),
       // "31.Qa4 Rb8 32.Qd1": written without words in between, continues the move before
       ...(follows && (!t.numbered || (!black && !/[a-z]/i.test(gap))) ? [last.n] : []),
       ...(t.ply === 0 ? [root] : []),
+      ...(last?.t.ply === t.ply && inside(last) && !last.t.bold && t.path.length > 1 ? [last.n.parent] : []),   // "39.Qe7! (39.Qd8?"
+      ...(p.bold && t.numbered && t.ply <= mainPly && !follows ? [mainAt(t.ply)] : []),   // alternative to a main move
       ...(isMain ? [mainAt(t.ply)] : []),
-      ...(last?.t.ply === t.ply ? [last.n.parent] : []),   // "21...Kh8 21...Kg7": alternative to the move before
+      ...(last?.t.ply === t.ply && inside(last) ? [last.n.parent] : []),   // "21...Kh8 21...Kg7": alternative to the move before
       ...before,
       mainAt(t.ply),
       ...seen.filter((s) => s.t.ply === prev).map((s) => s.n).reverse(),
     ].filter(Boolean);
     // the book writes every check: prefer the position in which the move is one (or is not)
     const after = p.text.slice(t.end, t.end + 6);
-    const check = /^[!?]*(\+(?!–)| mate)/.test(after);
+    const check = /^[!?]*(\+(?!–(?!\+))| mate)/.test(after);   // "+–" White wins, "+–+" check and Black wins
     const fits = (par) => {
       try { return /[+#]$/.test(new Chess(par.fen).move(t.san).san) === check ? 2 : 1; } catch { return 0; }
     };
     let n = fixed.get(t);
     if (!n) {
+      if (t.threat) continue;
       const par = parents.find((x) => fits(x) === 2) || parents.find((x) => fits(x) === 1);
       if (!par) continue;   // stays plain text
       n = add(par, t.san);
     }
     // the link includes check and comment signs ("+!"), but not an evaluation ("+–")
-    marks.push({ at: t.at, end: t.end + after.match(/^(?:\+(?!–))?[!?]*/)[0].length, n });
+    marks.push({ at: t.at, end: t.end + after.match(/^(?:\+(?!–(?!\+)))?[!?]*/)[0].length, n });
     seen.push({ t, n });
   }
   // keep only what is asked or written in the shown text, not the rest of the game
@@ -100,7 +118,8 @@ export function buildTree(p, Chess) {
   for (const n of [end, ...marks.map((m) => m.n)]) for (let x = n; x; x = x.parent) keep.add(x);
   for (const n of keep) n.kids = n.kids.filter((k) => keep.has(k));
   const kept = nodes.filter((n) => keep.has(n));
-  kept.forEach((n, i) => { n.id = i; });
+  // flag: 'x' mistake, 'w' weaker move; res: value for the solving side (win, plus, eq, minus, loss)
+  kept.forEach((n, i) => { const k = lineKey(n); Object.assign(n, { id: i, flag: p.flags?.[k], res: p.res?.[k] }); });
 
   const leaves = [end];
   for (const { n } of marks) {

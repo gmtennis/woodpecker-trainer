@@ -1,7 +1,7 @@
 import { Chess } from './vendor/chess.js';
 import { Chessground } from './vendor/chessground.min.js';
 import { GH_MODE, GhError, ghConfig, ghSetup, ghForget, ghPuzzles, ghPull, ghSave, ghBackup, ghStatus } from './github.js';
-import { buildTree, cleanSan } from './lines.js';
+import { buildTree, cleanSan, lineKey } from './lines.js';
 import { ENGINE_VERSION, engineStart, engineStop, engineIdle, engineGo, engineCheck } from './engine.js';
 
 /* =====================================================================
@@ -832,6 +832,13 @@ function onUserMove(orig, dest) {
   haptic();
   T.userMoves.push(mv.san);
   const mate = T.chess.isCheckmate();
+  if (T.ply === 0 && T.p.also?.includes(cleanSan(mv.san))) {   // the book gives full points for every sound move here
+    T.firstOk = true;
+    T.reached = lineOf(T.p).length;
+    T.override = true;
+    syncBoard([orig, dest], false);
+    return finish('solved');
+  }
   const correct = expected && cleanSan(mv.san) === cleanSan(expected);
 
   if (correct || mate) {
@@ -879,6 +886,14 @@ function points() {
   return { pts: 1 + T.checked.filter(Boolean).length, max };
 }
 
+// the played move differs from the asked one, but the book gives it as a sound variation
+function goodAlternative(san) {
+  let n = T.tree.root;
+  for (const s of lineOf(T.p).slice(0, T.ply)) n = n.kids.find((k) => cleanSan(k.san) === cleanSan(s));
+  const k = n.kids.find((x) => cleanSan(x.san) === cleanSan(san));
+  return !!k && !k.flag;
+}
+
 function finish(result, wrongSan) {
   T.phase = 'result';
   if (T.puzRun != null) { T.puzBase += now() - T.puzRun; T.puzRun = null; }
@@ -890,14 +905,17 @@ function finish(result, wrongSan) {
   const expected = lineOf(p)[T.ply];
   const titles = { solved: 'Gelöst', partial: 'Teilweise gelöst', failed: 'Falscher Zug', gaveup: 'Aufgegeben' };
   if (result === 'solved') setStatus('Gelöst! ✓', 'good');
-  else if (wrongSan) setStatus(`Du hast <b>${esc(wrongSan)}</b> gespielt. Laut Buch richtig: <b>${esc(expected)}</b>.`, 'bad');
+  else if (wrongSan && goodAlternative(wrongSan)) {
+    titles[result] = 'Andere gute Variante';
+    setStatus(`<b>${esc(wrongSan)}</b> ist laut Buch auch gut. Hauptlösung: <b>${esc(expected)}</b>. Volle Punkte? Dann setz unten das Häkchen.`, 'warn');
+  } else if (wrongSan) setStatus(`Du hast <b>${esc(wrongSan)}</b> gespielt. Laut Buch richtig: <b>${esc(expected)}</b>.`, 'bad');
   else setStatus(expected ? `Laut Buch richtig: <b>${esc(expected)}</b>.` : 'Lösung siehe unten.', 'warn');
 
   if (T.mode === 'session') {
     const { pts, max } = points();
     T.attempt = {
       pid: p.id, at: new Date().toISOString(), ms: Math.round(T.puzBase), result,
-      points: pts, max, moves: T.userMoves.slice(), ticks: T.checked.slice(), override: false,
+      points: pts, max, moves: T.userMoves.slice(), ticks: T.checked.slice(), override: T.override,
     };
     T.session.attempts.push(T.attempt);
     T.session.activeMs = Math.round(sessMs());
@@ -908,7 +926,7 @@ function finish(result, wrongSan) {
 
   $('#result-title').textContent = titles[result];
   $('#result-title').style.color = result === 'solved' ? 'var(--good)' : result === 'partial' ? 'var(--warn)' : 'var(--bad)';
-  $('#override').checked = false;
+  $('#override').checked = T.override;
   $('#override').closest('label').classList.toggle('hidden', result === 'solved' && T.checked.every(Boolean));
   const note = $('#puzzle-note');
   note.classList.toggle('hidden', !p.note);
@@ -941,7 +959,7 @@ function renderSolution() {
   // moves become links to their position
   let text = '', from = 0;
   for (const m of T.tree.marks) {
-    text += `${esc(p.text.slice(from, m.at))}<span class="tm" data-n="${m.n.id}">${esc(p.text.slice(m.at, m.end))}</span>`;
+    text += `${esc(p.text.slice(from, m.at))}<span class="tm ${moveClass(m.n)}" data-n="${m.n.id}">${esc(p.text.slice(m.at, m.end))}</span>`;
     from = m.end;
   }
   text += esc(p.text.slice(from, p.textEnd));
@@ -954,6 +972,7 @@ function renderSolution() {
   });
   if (!p.text) html = esc(p.main.join(' '));
   $('#solution-text').innerHTML = html;
+  for (const k of ['bad', 'weak', 'slip']) $(`#move-legend .${k}`).classList.toggle('hidden', !$(`#solution-text .tm.${k}`));
   $$('#solution-text .tm').forEach((el) => el.addEventListener('click', () => {
     if (T.review) { haptic(); reviewGo(T.review.nodes[+el.dataset.n]); }
   }));
@@ -993,6 +1012,33 @@ function moveLabel(p, i) {
   const num = p.start + Math.floor((i + (p.side === 'b' ? 1 : 0)) / 2);
   return white ? `${num}.` : (i === 0 ? `${num}…` : '');
 }
+// Is a line sound or a mistake? The solving side makes the moves with an even ply.
+const own = (n) => n.ply % 2 === 0;
+const mistake = (n) => pathTo(n).find((x) => x.flag && own(x));   // first bad move of the solving side
+const RES = { win: 'gewinnt', plus: 'steht besser', eq: 'hält den Ausgleich', minus: 'steht schlechter', loss: 'verliert' };
+const LOST = { win: 'gewinnt immer noch, ist aber deutlich schwächer', plus: 'verschenkt den großen Vorteil', eq: 'führt nur zum Ausgleich', minus: 'führt zu einer schlechteren Stellung', loss: 'verliert' };
+const moveClass = (n) => {
+  const m = mistake(n);
+  if (m) return `${m.flag === 'x' ? 'bad' : 'weak'}${m === n ? ' err' : ''}`;
+  return n.flag === 'x' ? 'slip' : '';
+};
+const moveNo = (p, n) => moveLabel(p, n.ply) || `${p.start + Math.floor((n.ply + (p.side === 'b' ? 1 : 0)) / 2)}…`;
+function renderVerdict() {
+  const R = T.review, p = T.p, el = $('#var-verdict');
+  const m = mistake(R.leaf), game = m && lineKey(m) === p.main.slice(0, m.ply + 1).map(cleanSan).join(' ');
+  let cls, html;
+  if (m) {
+    cls = m.flag === 'x' ? 'bad' : 'warn';
+    html = `<b>${m.flag === 'x' ? (game ? '✗ Fehler in der Partie' : '✗ Falsche Variante') : 'Schwächere Variante'}:</b>
+      ${moveNo(p, m)}${esc(m.san)} ${LOST[m.res] || 'ist nicht gut'}.`;
+  } else {
+    const slip = pathTo(R.leaf).find((n) => n.flag === 'x');
+    cls = 'good';
+    html = `<b>✓ ${R.leaf === R.leaves[0] ? 'Lösung' : 'Richtige Variante'}</b>${R.leaf.res ? `: ${p.side === 'w' ? 'Weiß' : 'Schwarz'} ${RES[R.leaf.res]}` : ''}${slip ? ` (nach dem Gegnerfehler ${moveNo(p, slip)}${esc(slip.san)})` : ''}.`;
+  }
+  el.className = `verdict ${cls}`;
+  el.innerHTML = html;
+}
 const pathTo = (n) => { const l = []; for (; n; n = n.parent) l.unshift(n); return l; };
 function buildReview(idx) {
   const { root, nodes, leaves } = T.tree;
@@ -1015,7 +1061,7 @@ function reviewGo(n, leaf) {
     // free play from here: legal moves for the side to move
     movable: { color: colorOf(ch.turn()), dests: dests(ch) }, highlight: { custom: new Map() },
   });
-  bookArrow = nxt ? [{ orig: nxt.last[0], dest: nxt.last[1], brush: 'green' }] : [];
+  bookArrow = nxt ? [{ orig: nxt.last[0], dest: nxt.last[1], brush: { x: 'red', w: 'yellow' }[mistake(nxt)?.flag] || 'green' }] : [];
   cg.setAutoShapes(bookArrow);
   analyse(n.fen);
   renderLine();
@@ -1042,11 +1088,12 @@ function variationGo(step) {
 function renderLine() {
   const R = T.review, line = pathTo(R.leaf);
   $('#nav-moves').innerHTML = line.slice(1).map((n) =>
-    `<button class="mv ${n === R.cur ? 'cur' : ''}" data-n="${n.id}"><span class="n">${moveLabel(T.p, n.ply)}</span>${esc(n.san)}</button>`).join('');
+    `<button class="mv ${moveClass(n)} ${n === R.cur ? 'cur' : ''}" data-n="${n.id}"><span class="n">${moveLabel(T.p, n.ply)}</span>${esc(n.san)}</button>`).join('');
   $$('#nav-moves .mv').forEach((b) => b.addEventListener('click', () => { haptic(); reviewGo(R.nodes[+b.dataset.n]); }));
   reveal($('#nav-moves .cur'));
   $('#var-nav').classList.toggle('hidden', R.leaves.length < 2);
   $('#var-count').textContent = `Variante ${R.leaves.indexOf(R.leaf) + 1}/${R.leaves.length}`;
+  renderVerdict();
   markText();
   renderBar();
 }

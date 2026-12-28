@@ -171,6 +171,8 @@ cg-board square.right { background: rgba(40, 160, 80, .45); }
   font: 13px var(--mono); white-space: nowrap;
 }
 .mv.cur { background: var(--accent); color: #fff; }
+.mv.bad:not(.cur) { color: var(--bad); }
+.mv.weak:not(.cur) { color: var(--warn); }
 .mv .n { opacity: .6; margin-right: 2px; }
 
 .panel {
@@ -304,6 +306,16 @@ dialog::backdrop { background: rgba(20, 15, 10, .45); }
 .tm { cursor: pointer; border-radius: 5px; padding: 1px 2px; margin: 0 -2px; font-weight: 500; white-space: nowrap; }
 .tm.line { font-weight: 700; }
 .tm.cur { background: var(--accent); color: var(--accent-ink); }
+.tm.bad:not(.cur) { color: var(--bad); }
+.tm.weak:not(.cur) { color: var(--warn); }
+.tm.err, .tm.slip, .move-legend .slip { text-decoration: underline wavy; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.verdict { font-size: 13px; padding: 6px 10px; border-radius: 8px; }
+.verdict.good { background: var(--good-bg); color: var(--good); }
+.verdict.warn { background: var(--warn-bg); color: var(--warn); }
+.verdict.bad { background: var(--bad-bg); color: var(--bad); }
+.move-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+.move-legend .bad { color: var(--bad); } .move-legend .weak { color: var(--warn); }
+.move-legend .hidden { display: none; }
 @media (hover: hover) { .tm:not(.cur):hover { background: var(--idle); } }
 .var-nav { display: flex; align-items: center; font-size: 13px; white-space: nowrap; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .var-nav button { border: 0; background: none; padding: 4px 11px; font-size: 17px; line-height: 1.2; cursor: pointer; }
@@ -391,6 +403,7 @@ dialog::backdrop { background: rgba(20, 15, 10, .45); }
   .session-bar, .practice-bar, .panel .status, .panel .actions, .pnum, .turn, .result-head { display: none !important; }
   .panel .result { order: -1; border: 0; padding: 0; }
   .solution-text { font-size: 16px; line-height: 1.85; max-height: none; overflow: visible; padding: 0; order: -1; }
+  .verdict { order: -1; font-size: 14px; }
   .tm { padding: 4px 2px; }
   .tm:active { background: var(--idle); }
   .tick { padding: 1px 9px; font-size: 14px; }
