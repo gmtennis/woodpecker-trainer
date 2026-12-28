@@ -161,6 +161,18 @@ table.data tr:last-child td { border-bottom: 0; }
   display: grid; place-items: center; text-align: center; z-index: 5;
 }
 .pause-title { font-size: 28px; font-weight: 650; margin-bottom: 12px; }
+/* board design (settings): image and coordinate colours come from app.js */
+cg-board { background-image: var(--board); background-size: 100% 100%; }
+.cg-wrap coords:nth-child(odd) coord:nth-child(even),
+.cg-wrap.orientation-black coords.files:nth-child(even) coord:nth-child(odd),
+.cg-wrap coords.files:nth-child(even) coord:nth-child(even) { color: var(--coord-on-light); }
+.cg-wrap coords:nth-child(odd) coord:nth-child(odd),
+.cg-wrap.orientation-black coords.files:nth-child(even) coord:nth-child(even),
+.cg-wrap coords.files:nth-child(even) coord:nth-child(odd) { color: var(--coord-on-dark); }
+.boards { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 8px; margin-top: 6px; }
+.boards button { aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; background-size: cover; cursor: pointer; }
+.boards button.svg { background-size: 400% 400%; }
+.boards button.sel { outline: 3px solid var(--accent); outline-offset: 2px; }
 cg-board square.wrong { background: rgba(200, 40, 30, .5); }
 cg-board square.right { background: rgba(40, 160, 80, .45); }
 

@@ -15,7 +15,27 @@ const PRESETS = [
   { from: 985, to: 1128, name: 'Schwer', desc: 'Aufgaben 985–1128 · eher Rechentraining' },
   { from: 1, to: 1128, name: 'Komplett', desc: 'Alle 1128 Aufgaben · das Mega-Set' },
 ];
-const DEFAULT_SETTINGS = { autoSideTicks: true, opponentDelay: 450, showGame: true };
+const DEFAULT_SETTINGS = { autoSideTicks: true, opponentDelay: 450, showGame: true, board: 'brown' };
+// the 2D boards of Lichess, in its order: file, colour of the coordinates on dark and on light squares
+const BOARDS = {
+  brown: ['brown.png', '#f0d9b5', '#946f51'], wood: ['wood.jpg', '#d8a45b', '#9b4d0f'], wood2: ['wood2.jpg', '#a38b5d', '#6c5017'],
+  wood3: ['wood3.jpg', '#d0ceca', '#755839'], wood4: ['wood4.jpg', '#caaf7d', '#7b5330'], maple: ['maple.jpg', '#e8ceab', '#bc7944'],
+  maple2: ['maple2.jpg', '#e2c89f', '#996633'], horsey: ['horsey.jpg', '#f0d9b5', '#946f51'], leather: ['leather.jpg', '#d1d1c9', '#c28e16'],
+  blue: ['blue.png', '#dee3e6', '#788a94'], blue2: ['blue2.jpg', '#97b2c7', '#546f82'], blue3: ['blue3.jpg', '#d9e0e6', '#315991'],
+  canvas: ['canvas2.jpg', '#d7daeb', '#547388'], 'blue-marble': ['blue-marble.jpg', '#eae6dd', '#7c7f87'], ic: ['ic.png', '#ececec', '#c1c18e'],
+  green: ['green.png', '#ffffdd', '#6d8753'], marble: ['marble.jpg', '#93ab91', '#4f644e'], 'green-plastic': ['green-plastic.png', '#f2f9bb', '#59935d'],
+  olive: ['olive.jpg', '#b8b19f', '#6d6655'], grey: ['grey.jpg', '#b8b8b8', '#7d7d7d'], metal: ['metal.jpg', '#c9c9c9', '#727272'],
+  newspaper: ['newspaper.svg', '#ffffff', '#8d8d8d'], chessboart: ['chessboart.svg', '#dfe5e8', '#7d94a3'], purple: ['purple.png', '#9f90b0', '#7d4a8d'],
+  'purple-diag': ['purple-diag.png', '#e5daf0', '#957ab0'], pink: ['pink-pyramid.png', '#e8e9b7', '#ed7272'],
+};
+const boardUrl = (file) => `url("${new URL(`vendor/board/${file}`, location.href)}")`;
+function applyBoard() {
+  const [file, onDark, onLight] = BOARDS[state.settings.board] || BOARDS.brown;
+  const st = document.documentElement.style;
+  st.setProperty('--board', boardUrl(file));
+  st.setProperty('--coord-on-dark', onDark);
+  st.setProperty('--coord-on-light', onLight);
+}
 const MAX_CYCLES = 7;
 const MIN_RATE_COUNT = 10;   // points per hour only for sessions with more puzzles than this
 
@@ -148,6 +168,7 @@ async function pull() {
   DEVICE = device;
   for (const d of docs) mergeInto(state, d.data, d.device);
   state.rev = rev;
+  applyBoard();
   SYNC = sync || null;
   renderSync();
 }
@@ -524,6 +545,12 @@ function settingsCard() {
           ${[[0, 'sofort'], [250, 'schnell'], [450, 'normal'], [800, 'langsam']].map(([v, l]) => `<option value="${v}" ${+s.opponentDelay === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select></label>
     </div>
+    <div class="muted" style="font-size:13px;margin-top:12px">Brett: <span id="board-name">${BOARDS[s.board] ? s.board : 'brown'}</span></div>
+    <div class="boards" role="group" aria-label="Brettdesign">${Object.entries(BOARDS).map(([name, [file]]) => {
+      const svg = file.endsWith('.svg'), sel = name === (BOARDS[s.board] ? s.board : 'brown');
+      return `<button data-board="${name}" class="${svg ? 'svg' : ''} ${sel ? 'sel' : ''}" title="${name}" aria-label="${name}" aria-pressed="${sel}"
+        style='background-image:${boardUrl(svg ? file : `thumb/${file.replace(/\.\w+$/, '.jpg')}`)}'></button>`;
+    }).join('')}</div>
     <div class="row" style="margin-top:12px">
       <span class="muted" style="font-size:13px">Engine: Stockfish ${ENGINE_VERSION} (Lite)</span>
       <button class="btn" id="engine-check">Auf neue Engine prüfen</button>
@@ -602,6 +629,14 @@ function bindHome(el) {
   $('#engine-check', el)?.addEventListener('click', () => checkEngine(el));
   $('#opt-side', el)?.addEventListener('change', (e) => { state.settings.autoSideTicks = e.target.checked; prefsChanged(); save(); });
   $('#opt-game', el)?.addEventListener('change', (e) => { state.settings.showGame = e.target.checked; prefsChanged(); save(); });
+  $$('.boards button', el).forEach((b) => b.addEventListener('click', () => {
+    state.settings.board = b.dataset.board;
+    $$('.boards button', el).forEach((x) => { x.classList.toggle('sel', x === b); x.setAttribute('aria-pressed', x === b); });
+    $('#board-name', el).textContent = b.dataset.board;
+    applyBoard();
+    prefsChanged();
+    save();
+  }));
   $('#opt-delay', el)?.addEventListener('change', (e) => { state.settings.opponentDelay = +e.target.value; prefsChanged(); save(); });
 }
 
